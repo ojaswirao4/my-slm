@@ -3,3 +3,4 @@ data/*.bin
 data/raw/
 checkpoints/
 __pycache__/
+data/clean/
