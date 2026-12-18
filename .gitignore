@@ -1,0 +1,5 @@
+.venv/
+data/*.bin
+data/raw/
+checkpoints/
+__pycache__/
