@@ -20,6 +20,7 @@ p.add_argument("--iters", type=int, default=4000)
 p.add_argument("--batch_size", type=int, default=64)
 p.add_argument("--lr", type=float, default=3e-4)            # smaller than pretraining (1e-3)
 p.add_argument("--eval_every", type=int, default=500)
+p.add_argument("--log_every", type=int, default=100)
 args = p.parse_args()
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -95,7 +96,7 @@ for it in range(args.iters):
     torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
     scaler.step(opt)
     scaler.update()
-    if it % 100 == 0:
+    if it % args.log_every == 0:
         print(f"  iter {it}: loss {loss.item():.3f} | lr {get_lr(it):.1e} | {time.time() - t0:.0f}s")
 
 os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)

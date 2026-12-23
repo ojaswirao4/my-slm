@@ -66,40 +66,53 @@ def parse(entry):
     return make_prompt(summary, words, fields.get("Features", "")), story
 
 
-split = sys.argv[1]                                         # "valid" or "train"
-path = sys.argv[2] if len(sys.argv) > 2 else hf_hub_download(
-    repo_id="roneneldan/TinyStoriesInstruct",
-    filename=f"TinyStories-Instruct-{split}.txt",
-    repo_type="dataset", local_dir="data/raw")
-
 tok = Tokenizer.from_file("tokenizer/tinystories_8k.json")
 eot_id = tok.token_to_id(EOT)
-limit = LIMITS[split]
-ids = np.zeros((limit, MAXLEN), dtype=np.uint16)            # each row = one example, padded with 0
-plen = np.zeros(limit, dtype=np.int32)                      # how many tokens are the request
-length = np.zeros(limit, dtype=np.int32)                    # request + story + end marker
 
-n = skipped = 0
-bar = tqdm(total=limit, desc=f"Building {split} examples")
-for entry in read_entries(path):
-    parsed = parse(entry)
-    if parsed is None:
-        skipped += 1
-        continue
-    prompt, story = parsed
-    p_ids = tok.encode(prompt).ids
-    full = p_ids + tok.encode(story).ids + [eot_id]
-    if len(full) > MAXLEN:                                  # too long for the model's window
-        skipped += 1
-        continue
-    ids[n, :len(full)] = full
-    plen[n], length[n] = len(p_ids), len(full)
-    n += 1
-    bar.update(1)
-    if n == limit:
-        break
-bar.close()
 
-np.savez(f"data/clean/sft_{split}.npz", ids=ids[:n], plen=plen[:n], length=length[:n])
-print(f"Kept {n:,} examples, skipped {skipped:,} -> data/clean/sft_{split}.npz")
-print("\nExample request:\n" + tok.decode(ids[0, :plen[0]].tolist()))
+def examples(path):
+    """Yield (token ids, request length) for every usable entry in the file."""
+    for entry in read_entries(path):
+        parsed = parse(entry)
+        if parsed is None:
+            continue
+        prompt, story = parsed
+        p_ids = tok.encode(prompt).ids
+        full = p_ids + tok.encode(story).ids + [eot_id]
+        if len(full) <= MAXLEN:                              # skip ones too long for the window
+            yield full, len(p_ids)
+
+
+def build(stream, limit, name):
+    ids = np.zeros((limit, MAXLEN), dtype=np.uint16)        # each row = one example, padded with 0
+    plen = np.zeros(limit, dtype=np.int32)                  # how many tokens are the request
+    length = np.zeros(limit, dtype=np.int32)                # request + story + end marker
+    n = 0
+    for full, p in tqdm(stream, total=limit, desc=f"Building {name} examples"):
+        ids[n, :len(full)] = full
+        plen[n], length[n] = p, len(full)
+        n += 1
+        if n == limit:
+            break
+    np.savez(f"data/clean/sft_{name}.npz", ids=ids[:n], plen=plen[:n], length=length[:n])
+    print(f"Kept {n:,} examples -> data/clean/sft_{name}.npz")
+    print("Example request:\n" + tok.decode(ids[0, :plen[0]].tolist()))
+
+
+def download(split):
+    return hf_hub_download(repo_id="roneneldan/TinyStoriesInstruct",
+                           filename=f"TinyStories-Instruct-{split}.txt",
+                           repo_type="dataset", local_dir="data/raw")
+
+
+mode = sys.argv[1]                                          # "valid", "train" or "laptop"
+if mode == "laptop":
+    # Small version for a CPU: use only the small 27 MB file,
+    # first 1,000 examples for checking, the rest for training
+    path = sys.argv[2] if len(sys.argv) > 2 else download("valid")
+    stream = examples(path)
+    build(stream, 1000, "valid")
+    build(stream, 30000, "train")
+else:
+    path = sys.argv[2] if len(sys.argv) > 2 else download(mode)
+    build(examples(path), LIMITS[mode], mode)
